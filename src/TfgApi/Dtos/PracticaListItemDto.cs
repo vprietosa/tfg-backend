@@ -11,6 +11,7 @@ public record PracticaListItemDto(
     string DescripcionCorta,
     int NumeroDias,
     bool Activa,
-    DateTime FechaCreacion
-
+    DateTime FechaCreacion,
+    int? OficioId,
+    string? OficioNombre
 );

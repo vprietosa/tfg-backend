@@ -12,6 +12,8 @@ public class Practica
 
     public int? AutonomoId { get; set; }
 
+    public int? OficioId { get; set; }
+
     [Required]
     [MaxLength(1000)]
     [Column("DescripcionPracticas")]

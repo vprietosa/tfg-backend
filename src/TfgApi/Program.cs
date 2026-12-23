@@ -428,6 +428,21 @@ app.MapDelete("/api/empresas/{id:int}", async (int id, TfgDbContext context) =>
 
 
 // =========================
+//          OFICIOS
+// =========================
+
+app.MapGet("/api/oficios", async (TfgDbContext context) =>
+{
+    var oficios = await context.Oficios
+        .AsNoTracking()
+        .OrderBy(o => o.Nombre)
+        .Select(o => new { o.Id, o.Nombre })
+        .ToListAsync();
+
+    return Results.Ok(oficios);
+});
+
+// =========================
 //          PRACTICAS
 // =========================
 
@@ -446,7 +461,8 @@ app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
             p.Activa,
             p.FechaCreacion,
             p.EmpresaId,
-            p.AutonomoId
+            p.AutonomoId,
+            p.OficioId
         })
         .ToListAsync();
 
@@ -485,6 +501,10 @@ app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
             x => $"{x.Nombre} {x.Apellidos}".Trim()
         );
 
+    var oficiosDict = await context.Oficios
+        .AsNoTracking()
+        .ToDictionaryAsync(o => o.Id, o => o.Nombre);
+
     var result = practicas.Select(p => new PracticaListItemDto(
         p.Id,
         p.Ciudad,
@@ -504,7 +524,12 @@ app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
         p.DescripcionPractica,
         p.NumeroDias,
         p.Activa,
-        p.FechaCreacion
+        p.FechaCreacion,
+        p.OficioId,
+        p.OficioId != null &&
+        oficiosDict.TryGetValue(p.OficioId.Value, out var on)
+            ? on
+            : null
     ));
 
     return Results.Ok(result);
@@ -552,6 +577,12 @@ app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
     if (string.IsNullOrWhiteSpace(practica.DescripcionLarga))
     return Results.BadRequest("Descripción larga es obligatoria");
 
+    if (practica.OficioId is null)
+        return Results.BadRequest("El oficio es obligatorio");
+
+    if (!await context.Oficios.AnyAsync(o => o.Id == practica.OficioId))
+        return Results.BadRequest("El oficio indicado no existe");
+
     practica.Ciudad = practica.Ciudad.Trim();
     practica.ComunidadAutonoma = practica.ComunidadAutonoma.Trim();
     practica.DescripcionPractica = practica.DescripcionPractica.Trim();
@@ -574,6 +605,10 @@ app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, TfgDbCon
     if (string.IsNullOrWhiteSpace(practica.Ciudad))
         return Results.BadRequest("Ciudad es obligatoria");
 
+    if (practica.OficioId is not null &&
+        !await context.Oficios.AnyAsync(o => o.Id == practica.OficioId))
+        return Results.BadRequest("El oficio indicado no existe");
+
     existing.EmpresaId = practica.EmpresaId;
     existing.AutonomoId = practica.AutonomoId;
     existing.DescripcionPractica = practica.DescripcionPractica;
@@ -581,6 +616,9 @@ app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, TfgDbCon
     existing.Horario = practica.Horario;
     existing.Ciudad = practica.Ciudad.Trim();
     existing.Activa = practica.Activa;
+
+    if (practica.OficioId is not null)
+        existing.OficioId = practica.OficioId;
 
     // no toques existing.FechaCreacion
 
