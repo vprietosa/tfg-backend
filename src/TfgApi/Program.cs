@@ -425,10 +425,11 @@ app.MapDelete("/api/empresas/{id:int}", async (int id, TfgDbContext context) =>
 });
 
 
+
+
 // =========================
 //          PRACTICAS
 // =========================
-
 
 app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
 {
@@ -439,6 +440,7 @@ app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
         {
             p.Id,
             p.Ciudad,
+            p.ComunidadAutonoma,
             p.DescripcionPractica,
             p.NumeroDias,
             p.Activa,
@@ -448,39 +450,65 @@ app.MapGet("/api/practicas/list", async (TfgDbContext context) =>
         })
         .ToListAsync();
 
-    var empresaIds = practicas.Where(p => p.EmpresaId != null).Select(p => p.EmpresaId!.Value).Distinct().ToList();
-    var autonomoIds = practicas.Where(p => p.AutonomoId != null).Select(p => p.AutonomoId!.Value).Distinct().ToList();
+    var empresaIds = practicas
+        .Where(p => p.EmpresaId != null)
+        .Select(p => p.EmpresaId!.Value)
+        .Distinct()
+        .ToList();
 
-    var empresasDict = await context.Empresas.AsNoTracking()
+    var autonomoIds = practicas
+        .Where(p => p.AutonomoId != null)
+        .Select(p => p.AutonomoId!.Value)
+        .Distinct()
+        .ToList();
+
+    var empresasDict = await context.Empresas
+        .AsNoTracking()
         .Where(e => empresaIds.Contains(e.Id))
         .Select(e => new { e.Id, e.NombreEmpresa })
-        .ToDictionaryAsync(x => x.Id, x => x.NombreEmpresa);
+        .ToDictionaryAsync(
+            x => x.Id,
+            x => x.NombreEmpresa
+        );
 
-    var autonomosDict = await context.Autonomos.AsNoTracking()
+    var autonomosDict = await context.Autonomos
+        .AsNoTracking()
         .Where(a => autonomoIds.Contains(a.Id))
-        .Select(a => new { a.Id, a.Nombre, a.Apellidos })
-        .ToDictionaryAsync(x => x.Id, x => $"{x.Nombre} {x.Apellidos}".Trim());
+        .Select(a => new
+        {
+            a.Id,
+            a.Nombre,
+            a.Apellidos
+        })
+        .ToDictionaryAsync(
+            x => x.Id,
+            x => $"{x.Nombre} {x.Apellidos}".Trim()
+        );
 
     var result = practicas.Select(p => new PracticaListItemDto(
         p.Id,
         p.Ciudad,
+        p.ComunidadAutonoma,
         p.EmpresaId,
         p.AutonomoId,
-        p.EmpresaId != null && empresasDict.TryGetValue(p.EmpresaId.Value, out var en) ? en :
-        p.AutonomoId != null && autonomosDict.TryGetValue(p.AutonomoId.Value, out var an) ? an :
-        "—",
+
+        p.EmpresaId != null &&
+        empresasDict.TryGetValue(p.EmpresaId.Value, out var en)
+            ? en
+            : p.AutonomoId != null &&
+              autonomosDict.TryGetValue(p.AutonomoId.Value, out var an)
+                ? an
+                : "—",
+
         p.EmpresaId != null ? "Empresa" : "Autonomo",
         p.DescripcionPractica,
         p.NumeroDias,
         p.Activa,
         p.FechaCreacion
-       
     ));
 
     return Results.Ok(result);
 });
-
-
 
 app.MapGet("/api/practicas/{id:int}/detail", async (int id, TfgDbContext context) =>
 {
@@ -514,6 +542,9 @@ app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
 {
     if (string.IsNullOrWhiteSpace(practica.Ciudad))
         return Results.BadRequest("Ciudad es obligatoria");
+    
+    if (string.IsNullOrWhiteSpace(practica.ComunidadAutonoma))
+    return Results.BadRequest("Comunidad autónoma es obligatoria");
 
     if (string.IsNullOrWhiteSpace(practica.DescripcionPractica))
         return Results.BadRequest("Descripción es obligatoria");
@@ -522,6 +553,7 @@ app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
     return Results.BadRequest("Descripción larga es obligatoria");
 
     practica.Ciudad = practica.Ciudad.Trim();
+    practica.ComunidadAutonoma = practica.ComunidadAutonoma.Trim();
     practica.DescripcionPractica = practica.DescripcionPractica.Trim();
 
     // ✅ blindaje

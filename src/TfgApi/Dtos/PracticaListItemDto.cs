@@ -3,6 +3,7 @@ namespace TfgApi.Dtos;
 public record PracticaListItemDto(
     int Id,
     string Ciudad,
+    string ComunidadAutonoma,
     int? EmpresaId,
     int? AutonomoId,
     string OfertanteNombre,

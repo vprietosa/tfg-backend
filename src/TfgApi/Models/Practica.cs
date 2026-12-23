@@ -27,6 +27,10 @@ public class Practica
 
     [Required]
     [MaxLength(100)]
+    public string ComunidadAutonoma { get; set; } = null!;
+
+    [Required]
+    [MaxLength(100)]
     [Column("HorarioPracticas")]
     public string Horario { get; set; } = null!;
 
