@@ -17,7 +17,15 @@ public class Empresa
     [Column("DireccionEmpresa")]
     public string Direccion { get; set; } = null!;
 
+    [Required]
+    [MaxLength(100)]
+    public string Ciudad { get; set; } = null!;
+
+    [MaxLength(50)]
+    public string? Telefono { get; set; }
+
     [MaxLength(1000)]
+    [Column("DescripcionEmpresa")]
     public string? DescripcionEmpresa { get; set; }
 
     [Required]
@@ -30,4 +38,6 @@ public class Empresa
     public string PasswordHash { get; set; } = null!;
 
     public DateTime FechaRegistro { get; set; }
+
+    public string? FotoPerfilUrl { get; set; }
 }

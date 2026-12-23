@@ -3,7 +3,9 @@ namespace TfgApi.Dtos;
 public record EmpresaCreateRequest(
     string NombreEmpresa,
     string Direccion,
-    string? DescripcionEmpresa,
+    string Ciudad,
     string Email,
-    string PasswordHash
+    string PasswordHash,
+    string? Telefono,
+    string? DescripcionEmpresa
 );

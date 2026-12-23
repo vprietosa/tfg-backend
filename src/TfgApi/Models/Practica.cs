@@ -22,6 +22,10 @@ public class Practica
     public int NumeroDias { get; set; }
 
     [Required]
+    [MaxLength(1000)]
+    public string Ciudad {get; set; } = null!;
+
+    [Required]
     [MaxLength(100)]
     [Column("HorarioPracticas")]
     public string Horario { get; set; } = null!;
@@ -29,4 +33,8 @@ public class Practica
     public bool Activa { get; set; }
 
     public DateTime FechaCreacion { get; set; }
+    
+    [MaxLength(4000)]
+    [Column("DescripcionLarga")]
+    public string? DescripcionLarga { get; set; }
 }

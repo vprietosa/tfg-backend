@@ -3,11 +3,9 @@
 FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
 WORKDIR /src
 
-# Copiamos csproj y restauramos (mejor cache)
 COPY TfgApi.csproj ./
 RUN dotnet restore
 
-# Copiamos el resto y publicamos
 COPY . ./
 RUN dotnet publish -c Release -o /app/publish
 

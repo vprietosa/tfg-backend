@@ -22,4 +22,14 @@ public class PracticaRealizada
     public DateTime? FechaFin { get; set; }
 
     public DateTime FechaCreacion { get; set; }
+
+    [MaxLength(100)]
+    public string? Ciudad {get; set;}
+
+    [Range(1,10)]
+    public int? Puntuacion {get; set;}
+
+    [MaxLength(100)]
+    public String? Valoracion {get; set;}
+    
 }
