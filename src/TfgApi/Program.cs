@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using TfgApi.Data;
 using TfgApi.Models;
 using TfgApi.Dtos;
+using TfgApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -22,6 +23,8 @@ builder.Services.AddDbContext<TfgDbContext>(options =>
 
 
 builder.Services.AddOpenApi();
+builder.Services.AddHttpClient<OpenAiService>();
+builder.Services.AddScoped<ConvenioService>();
 
 var app = builder.Build();
 
@@ -1324,6 +1327,52 @@ app.MapGet("/api/ofertantes/{tipo}/{id:int}/valoracion", async (string tipo, int
         numeroValoraciones = puntuaciones.Count
     });
 });
+
+// =========================
+//   REVISIÓN DE CONVENIOS
+// =========================
+
+// Recibe un PDF, extrae su texto y lo revisa con la checklist del convenio. El PDF no se guarda.
+app.MapPost("/api/convenios/revisar", async (IFormFile archivo, ConvenioService convenios, ILogger<Program> logger, CancellationToken ct) =>
+{
+    if (archivo == null || archivo.Length == 0)
+        return Results.BadRequest("No se ha recibido ningún archivo.");
+
+    if (archivo.Length > ConvenioService.MaxBytes)
+        return Results.BadRequest("El PDF no puede superar los 5 MB.");
+
+    if (!archivo.FileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        return Results.BadRequest("El archivo debe ser un PDF.");
+
+    string texto;
+    try
+    {
+        using var ms = new MemoryStream();
+        await archivo.CopyToAsync(ms, ct);
+        ms.Position = 0;
+        texto = ConvenioService.ExtraerTexto(ms);
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "No se pudo leer el PDF");
+        return Results.BadRequest("No se ha podido leer el PDF. Comprueba que no está dañado ni protegido con contraseña.");
+    }
+
+    if (texto.Length < ConvenioService.MinCaracteres)
+        return Results.UnprocessableEntity("El PDF no contiene texto legible. Puede que sea un documento escaneado.");
+
+    try
+    {
+        var revision = await convenios.RevisarAsync(texto, ct);
+        return Results.Ok(revision);
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Error al revisar el convenio");
+        return Results.Problem("No se ha podido revisar el convenio en este momento. Inténtalo de nuevo más tarde.", statusCode: 502);
+    }
+})
+.DisableAntiforgery();
 
 app.Run();
 public record SetFotoRequest(string FotoUrl);
