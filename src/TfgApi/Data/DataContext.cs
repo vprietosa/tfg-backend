@@ -16,6 +16,7 @@ public class TfgDbContext : DbContext
     public DbSet<PracticaRealizada> PracticasRealizadas => Set<PracticaRealizada>();
     public DbSet<FotoEstablecimiento> FotosEstablecimiento => Set<FotoEstablecimiento>();
     public DbSet<Oficio> Oficios => Set<Oficio>();
+    public DbSet<PreguntaFrecuente> PreguntasFrecuentes => Set<PreguntaFrecuente>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -28,6 +29,7 @@ public class TfgDbContext : DbContext
         modelBuilder.Entity<Practica>().ToTable("Practicas");
         modelBuilder.Entity<PracticaRealizada>().ToTable("PracticasRealizadas");
         modelBuilder.Entity<Oficio>().ToTable("Oficios");
+        modelBuilder.Entity<PreguntaFrecuente>().ToTable("PreguntasFrecuentes");
 
     
         modelBuilder.Entity<Practica>()

@@ -41,4 +41,7 @@ public class Autonomo
     public DateTime FechaRegistro { get; set; }
     
     public string? FotoPerfilUrl {get; set; }
+    
+    [MaxLength(500)]
+    public string? VideoUrl { get; set; }
 }

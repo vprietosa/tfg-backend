@@ -442,6 +442,31 @@ app.MapGet("/api/oficios", async (TfgDbContext context) =>
     return Results.Ok(oficios);
 });
 
+
+// =========================
+//    PREGUNTAS FRECUENTES
+// =========================
+
+// rol = alumno | ofertante (devuelve también las de 'todos')
+app.MapGet("/api/faq", async (string? rol, TfgDbContext context) =>
+{
+    var rolNormalizado = (rol ?? "").Trim().ToLowerInvariant();
+
+    if (rolNormalizado != "" && rolNormalizado != "alumno" && rolNormalizado != "ofertante")
+        return Results.BadRequest("El rol debe ser 'alumno' u 'ofertante'.");
+
+    var faq = await context.PreguntasFrecuentes
+        .AsNoTracking()
+        .Where(f => f.Activa && (rolNormalizado == "" || f.Rol == "todos" || f.Rol == rolNormalizado))
+        .OrderBy(f => f.Orden)
+        .ThenBy(f => f.Id)
+        .Select(f => new { f.Id, f.Pregunta, f.Respuesta, f.Categoria, f.Rol })
+        .ToListAsync();
+
+    return Results.Ok(faq);
+});
+
+
 // =========================
 //          PRACTICAS
 // =========================
@@ -930,7 +955,206 @@ app.MapGet("/api/storage/sas/read/establishments", (string blobUrl, IConfigurati
     });
 });
 
+// =========================
+//      VÍDEOS DE PRESENTACIÓN
+// =========================
 
+const long MaxVideoBytes = 50L * 1024 * 1024; // 50 MB
+
+// SAS SUBIDA: vídeo de presentación (privado)
+app.MapPost("/api/storage/sas/video/{tipo}/{id:int}", async (string tipo, int id, string? ext, IConfiguration config, TfgDbContext context) =>
+{
+    tipo = tipo.ToLowerInvariant();
+    if (tipo is not ("empresas" or "autonomos"))
+        return Results.BadRequest("tipo debe ser: empresas | autonomos");
+
+    var existe = tipo == "empresas"
+        ? await context.Empresas.AnyAsync(e => e.Id == id)
+        : await context.Autonomos.AnyAsync(a => a.Id == id);
+
+    if (!existe)
+        return Results.NotFound("Usuario no encontrado");
+
+    ext = (ext ?? "mp4").Trim().TrimStart('.').ToLowerInvariant();
+    if (ext is not ("mp4" or "mov"))
+        return Results.BadRequest("Formato no permitido. Usa un vídeo .mp4 o .mov");
+
+    var cs = config["AzureStorage:ConnectionString"];
+    var containerName = config["AzureStorage:VideosContainer"];
+
+    if (string.IsNullOrWhiteSpace(cs) || string.IsNullOrWhiteSpace(containerName))
+        return Results.Problem("Falta configurar AzureStorage:VideosContainer");
+
+    // Nombre único: evita que el reproductor muestre un vídeo anterior en caché
+    var blobName = $"{tipo}/{id}/presentacion_{DateTime.UtcNow:yyyyMMddHHmmss}.{ext}";
+
+    var container = new BlobServiceClient(cs).GetBlobContainerClient(containerName);
+    var blob = container.GetBlobClient(blobName);
+
+    var sas = new BlobSasBuilder
+    {
+        BlobContainerName = containerName,
+        BlobName = blobName,
+        Resource = "b",
+        ExpiresOn = DateTimeOffset.UtcNow.AddMinutes(15)
+    };
+    sas.SetPermissions(BlobSasPermissions.Create | BlobSasPermissions.Write);
+
+    return Results.Ok(new
+    {
+        blobName,
+        blobUrl = blob.Uri.ToString(),
+        uploadUrl = blob.GenerateSasUri(sas).ToString()
+    });
+});
+
+// Confirmar subida: valida tamaño y formato, guarda la URL y borra el vídeo anterior
+app.MapPut("/api/videos/{tipo}/{id:int}", async (string tipo, int id, SetVideoRequest body, IConfiguration config, TfgDbContext context) =>
+{
+    tipo = tipo.ToLowerInvariant();
+    if (tipo is not ("empresas" or "autonomos"))
+        return Results.BadRequest("tipo debe ser: empresas | autonomos");
+
+    if (string.IsNullOrWhiteSpace(body.BlobName) || !body.BlobName.StartsWith($"{tipo}/{id}/"))
+        return Results.BadRequest("El vídeo no pertenece a este usuario");
+
+    var cs = config["AzureStorage:ConnectionString"];
+    var containerName = config["AzureStorage:VideosContainer"];
+
+    if (string.IsNullOrWhiteSpace(cs) || string.IsNullOrWhiteSpace(containerName))
+        return Results.Problem("Falta configurar AzureStorage:VideosContainer");
+
+    var container = new BlobServiceClient(cs).GetBlobContainerClient(containerName);
+    var blob = container.GetBlobClient(body.BlobName);
+
+    if (!await blob.ExistsAsync())
+        return Results.BadRequest("No se encuentra el vídeo subido");
+
+    var props = (await blob.GetPropertiesAsync()).Value;
+
+    if (props.ContentLength > MaxVideoBytes)
+    {
+        await blob.DeleteIfExistsAsync();
+        return Results.BadRequest("El vídeo supera el tamaño máximo de 50 MB");
+    }
+
+    if (props.ContentType is not ("video/mp4" or "video/quicktime"))
+    {
+        await blob.DeleteIfExistsAsync();
+        return Results.BadRequest("Formato no permitido. Usa un vídeo .mp4 o .mov");
+    }
+
+    string? anterior;
+
+    if (tipo == "empresas")
+    {
+        var empresa = await context.Empresas.FindAsync(id);
+        if (empresa is null) return Results.NotFound("Empresa no encontrada");
+        anterior = empresa.VideoUrl;
+        empresa.VideoUrl = blob.Uri.ToString();
+    }
+    else
+    {
+        var autonomo = await context.Autonomos.FindAsync(id);
+        if (autonomo is null) return Results.NotFound("Autónomo no encontrado");
+        anterior = autonomo.VideoUrl;
+        autonomo.VideoUrl = blob.Uri.ToString();
+    }
+
+    await context.SaveChangesAsync();
+
+    if (!string.IsNullOrWhiteSpace(anterior) && anterior != blob.Uri.ToString())
+    {
+        var anteriorName = new BlobUriBuilder(new Uri(anterior)).BlobName;
+        await container.GetBlobClient(anteriorName).DeleteIfExistsAsync();
+    }
+
+    return Results.Ok(new { videoUrl = blob.Uri.ToString(), tamañoBytes = props.ContentLength });
+});
+
+// SAS LECTURA: ver vídeo de presentación (privado)
+app.MapGet("/api/storage/sas/read/video/{tipo}/{id:int}", async (string tipo, int id, IConfiguration config, TfgDbContext context) =>
+{
+    tipo = tipo.ToLowerInvariant();
+    if (tipo is not ("empresas" or "autonomos"))
+        return Results.BadRequest("tipo debe ser: empresas | autonomos");
+
+    var videoUrl = tipo == "empresas"
+        ? await context.Empresas.Where(e => e.Id == id).Select(e => e.VideoUrl).FirstOrDefaultAsync()
+        : await context.Autonomos.Where(a => a.Id == id).Select(a => a.VideoUrl).FirstOrDefaultAsync();
+
+    if (string.IsNullOrWhiteSpace(videoUrl))
+        return Results.NotFound("No hay vídeo de presentación");
+
+    var cs = config["AzureStorage:ConnectionString"];
+    var containerName = config["AzureStorage:VideosContainer"];
+
+    if (string.IsNullOrWhiteSpace(cs) || string.IsNullOrWhiteSpace(containerName))
+        return Results.Problem("Falta configurar AzureStorage:VideosContainer");
+
+    var blobName = new BlobUriBuilder(new Uri(videoUrl)).BlobName;
+    var blob = new BlobServiceClient(cs).GetBlobContainerClient(containerName).GetBlobClient(blobName);
+
+    if (!await blob.ExistsAsync())
+        return Results.NotFound("No hay vídeo de presentación");
+
+    var sas = new BlobSasBuilder
+    {
+        BlobContainerName = containerName,
+        BlobName = blobName,
+        Resource = "b",
+        ExpiresOn = DateTimeOffset.UtcNow.AddMinutes(30)
+    };
+    sas.SetPermissions(BlobSasPermissions.Read);
+
+    return Results.Ok(new
+    {
+        blobName,
+        blobUrl = blob.Uri.ToString(),
+        readUrl = blob.GenerateSasUri(sas).ToString()
+    });
+});
+
+// Eliminar vídeo de presentación
+app.MapDelete("/api/videos/{tipo}/{id:int}", async (string tipo, int id, IConfiguration config, TfgDbContext context) =>
+{
+    tipo = tipo.ToLowerInvariant();
+    if (tipo is not ("empresas" or "autonomos"))
+        return Results.BadRequest("tipo debe ser: empresas | autonomos");
+
+    string? videoUrl;
+
+    if (tipo == "empresas")
+    {
+        var empresa = await context.Empresas.FindAsync(id);
+        if (empresa is null) return Results.NotFound("Empresa no encontrada");
+        videoUrl = empresa.VideoUrl;
+        empresa.VideoUrl = null;
+    }
+    else
+    {
+        var autonomo = await context.Autonomos.FindAsync(id);
+        if (autonomo is null) return Results.NotFound("Autónomo no encontrado");
+        videoUrl = autonomo.VideoUrl;
+        autonomo.VideoUrl = null;
+    }
+
+    await context.SaveChangesAsync();
+
+    var cs = config["AzureStorage:ConnectionString"];
+    var containerName = config["AzureStorage:VideosContainer"];
+
+    if (!string.IsNullOrWhiteSpace(videoUrl) &&
+        !string.IsNullOrWhiteSpace(cs) &&
+        !string.IsNullOrWhiteSpace(containerName))
+    {
+        var blobName = new BlobUriBuilder(new Uri(videoUrl)).BlobName;
+        await new BlobServiceClient(cs).GetBlobContainerClient(containerName)
+            .GetBlobClient(blobName).DeleteIfExistsAsync();
+    }
+
+    return Results.NoContent();
+});
 
 //RESERVAS
 
@@ -1103,5 +1327,6 @@ app.MapGet("/api/ofertantes/{tipo}/{id:int}/valoracion", async (string tipo, int
 
 app.Run();
 public record SetFotoRequest(string FotoUrl);
+public record SetVideoRequest(string BlobName);
 public record LoginRequest(string Role, string Email, string Password);
 
