@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using TfgApi.Dtos;
 
 namespace TfgApi.Services;
 
@@ -13,7 +14,7 @@ public class OpenAiService
     public OpenAiService(HttpClient http, IConfiguration config)
     {
         _http = http;
-        _model = config["OpenAI:Model"] ?? "gpt-4o-mini";
+        _model = config["OpenAI:Model"] ?? "gpt-4.1-mini";
         _apiKey = config["OpenAI:ApiKey"];
 
         _http.BaseAddress = new Uri(config["OpenAI:BaseUrl"] ?? "https://api.openai.com/v1/");
@@ -23,36 +24,48 @@ public class OpenAiService
             _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
     }
 
-    // Envía unas instrucciones y un contenido, y devuelve la respuesta del modelo en formato JSON (como texto)
-    public async Task<string> CompletarJsonAsync(string instrucciones, string contenido, CancellationToken ct = default)
+    // Unas instrucciones y un contenido; la respuesta llega en formato JSON (como texto). Se usa en la revisión de convenios.
+    public Task<string> CompletarJsonAsync(string instrucciones, string contenido, CancellationToken ct = default)
+    {
+        var mensajes = new object[]
+        {
+            new { role = "system", content = instrucciones },
+            new { role = "user", content = contenido }
+        };
+
+        return EnviarAsync(mensajes, json: true, temperatura: 0, ct);
+    }
+
+    // Unas instrucciones y el historial de la conversación; la respuesta llega como texto. Se usa en el chat.
+    public Task<string> CompletarChatAsync(string instrucciones, IEnumerable<ChatMensaje> historial, CancellationToken ct = default)
+    {
+        var mensajes = new List<object> { new { role = "system", content = instrucciones } };
+        mensajes.AddRange(historial.Select(m => (object)new { role = m.Rol, content = m.Texto }));
+
+        return EnviarAsync(mensajes.ToArray(), json: false, temperatura: 0.3, ct);
+    }
+
+    private async Task<string> EnviarAsync(object[] mensajes, bool json, double temperatura, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(_apiKey))
             throw new InvalidOperationException("Falta la clave OpenAI:ApiKey en la configuración.");
 
-        var body = new
-        {
-            model = _model,
-            temperature = 0,
-            response_format = new { type = "json_object" },
-            messages = new object[]
-            {
-                new { role = "system", content = instrucciones },
-                new { role = "user", content = contenido }
-            }
-        };
+        object body = json
+            ? new { model = _model, temperature = temperatura, response_format = new { type = "json_object" }, messages = mensajes }
+            : new { model = _model, temperature = temperatura, messages = mensajes };
 
         using var peticion = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         using var respuesta = await _http.PostAsync("chat/completions", peticion, ct);
-        var json = await respuesta.Content.ReadAsStringAsync(ct);
+        var contenido = await respuesta.Content.ReadAsStringAsync(ct);
 
         if (!respuesta.IsSuccessStatusCode)
-            throw new HttpRequestException($"OpenAI respondió {(int)respuesta.StatusCode}: {json}");
+            throw new HttpRequestException($"OpenAI respondió {(int)respuesta.StatusCode}: {contenido}");
 
-        using var doc = JsonDocument.Parse(json);
+        using var doc = JsonDocument.Parse(contenido);
         return doc.RootElement
             .GetProperty("choices")[0]
             .GetProperty("message")
             .GetProperty("content")
-            .GetString() ?? "{}";
+            .GetString() ?? "";
     }
 }

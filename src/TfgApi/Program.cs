@@ -25,6 +25,7 @@ builder.Services.AddDbContext<TfgDbContext>(options =>
 builder.Services.AddOpenApi();
 builder.Services.AddHttpClient<OpenAiService>();
 builder.Services.AddScoped<ConvenioService>();
+builder.Services.AddScoped<ChatService>();
 
 var app = builder.Build();
 
@@ -1373,6 +1374,35 @@ app.MapPost("/api/convenios/revisar", async (IFormFile archivo, ConvenioService 
     }
 })
 .DisableAntiforgery();
+
+// =========================
+//        CHAT CON IA
+// =========================
+
+app.MapPost("/api/chat", async (ChatRequest req, ChatService chat, ILogger<Program> logger, CancellationToken ct) =>
+{
+    if (req.Mensajes == null || req.Mensajes.Count == 0)
+        return Results.BadRequest("No hay ningún mensaje.");
+
+    var ultimo = req.Mensajes[^1];
+    if (ultimo.Rol != "user" || string.IsNullOrWhiteSpace(ultimo.Texto))
+        return Results.BadRequest("El último mensaje debe ser del usuario.");
+
+    if (ultimo.Texto.Length > ChatService.MaxCaracteresMensaje)
+        return Results.BadRequest($"El mensaje no puede superar los {ChatService.MaxCaracteresMensaje} caracteres.");
+
+    try
+    {
+        var rol = (req.RolUsuario ?? "").Trim().ToLowerInvariant();
+        var respuesta = await chat.ResponderAsync(rol, req.Mensajes, ct);
+        return Results.Ok(new ChatResponse(respuesta));
+    }
+    catch (Exception ex)
+    {
+        logger.LogError(ex, "Error en el chat");
+        return Results.Problem("El asistente no está disponible en este momento. Inténtalo de nuevo más tarde.", statusCode: 502);
+    }
+});
 
 app.Run();
 public record SetFotoRequest(string FotoUrl);
