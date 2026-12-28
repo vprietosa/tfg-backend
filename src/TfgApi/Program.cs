@@ -256,7 +256,7 @@ app.MapPut("/api/alumnos/{id:int}", async (int id, Alumno alumno, TfgDbContext c
 
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("alumno");
 
 
 app.MapDelete("/api/alumnos/{id:int}", async (int id, TfgDbContext context) =>
@@ -267,7 +267,7 @@ app.MapDelete("/api/alumnos/{id:int}", async (int id, TfgDbContext context) =>
     context.Alumnos.Remove(alumno);
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("alumno");
 
 
 // =========================
@@ -375,7 +375,7 @@ app.MapPut("/api/autonomos/{id:int}", async (int id, Autonomo autonomo, TfgDbCon
 
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("autonomo");
 
 // DELETE
 app.MapDelete("/api/autonomos/{id:int}", async (int id, TfgDbContext context) =>
@@ -386,7 +386,7 @@ app.MapDelete("/api/autonomos/{id:int}", async (int id, TfgDbContext context) =>
     context.Autonomos.Remove(item);
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("autonomo");
 
 
 // =========================
@@ -485,7 +485,7 @@ app.MapPut("/api/empresas/{id:int}", async (int id, Empresa empresa, TfgDbContex
 
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("empresa");
 
 
 // DELETE
@@ -497,7 +497,7 @@ app.MapDelete("/api/empresas/{id:int}", async (int id, TfgDbContext context) =>
     context.Empresas.Remove(item);
     await context.SaveChangesAsync();
     return Results.NoContent();
-});
+}).SoloElPropio("empresa");
 
 
 
@@ -663,7 +663,7 @@ app.MapGet("/api/practicas/{id:int}/detail", async (int id, TfgDbContext context
     return Results.Ok(dto);
 });
 
-app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
+app.MapPost("/api/practicas", async (Practica practica, ClaimsPrincipal user, TfgDbContext context) =>
 {
     if (string.IsNullOrWhiteSpace(practica.Ciudad))
         return Results.BadRequest("Ciudad es obligatoria");
@@ -687,6 +687,14 @@ app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
     practica.ComunidadAutonoma = practica.ComunidadAutonoma.Trim();
     practica.DescripcionPractica = practica.DescripcionPractica.Trim();
 
+    // El ofertante es siempre el usuario del token, no lo que mande la app
+    var rolUsuario = Permisos.Rol(user);
+    var idUsuario = Permisos.IdUsuario(user);
+
+    if (rolUsuario == "empresa") { practica.EmpresaId = idUsuario; practica.AutonomoId = null; }
+    else if (rolUsuario == "autonomo") { practica.AutonomoId = idUsuario; practica.EmpresaId = null; }
+    else return Results.Forbid();
+
     // ✅ blindaje
     practica.Id = 0;
     practica.FechaCreacion = DateTime.UtcNow;
@@ -697,10 +705,11 @@ app.MapPost("/api/practicas", async (Practica practica, TfgDbContext context) =>
     return Results.Created($"/api/practicas/{practica.Id}", practica);
 });
 
-app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, TfgDbContext context) =>
+app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, ClaimsPrincipal user, TfgDbContext context) =>
 {
     var existing = await context.Practicas.FindAsync(id);
     if (existing is null) return Results.NotFound();
+    if (!Permisos.EsOfertanteDe(user, existing)) return Results.Forbid();
 
     if (string.IsNullOrWhiteSpace(practica.Ciudad))
         return Results.BadRequest("Ciudad es obligatoria");
@@ -709,8 +718,6 @@ app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, TfgDbCon
         !await context.Oficios.AnyAsync(o => o.Id == practica.OficioId))
         return Results.BadRequest("El oficio indicado no existe");
 
-    existing.EmpresaId = practica.EmpresaId;
-    existing.AutonomoId = practica.AutonomoId;
     existing.DescripcionPractica = practica.DescripcionPractica;
     existing.NumeroDias = practica.NumeroDias;
     existing.Horario = practica.Horario;
@@ -726,10 +733,11 @@ app.MapPut("/api/practicas/{id:int}", async (int id, Practica practica, TfgDbCon
     return Results.NoContent();
 });
 
-app.MapDelete("/api/practicas/{id:int}", async (int id, TfgDbContext context) =>
+app.MapDelete("/api/practicas/{id:int}", async (int id, ClaimsPrincipal user, TfgDbContext context) =>
 {
     var item = await context.Practicas.FindAsync(id);
     if (item is null) return Results.NotFound();
+    if (!Permisos.EsOfertanteDe(user, item)) return Results.Forbid();
 
     context.Practicas.Remove(item);
     await context.SaveChangesAsync();
@@ -740,55 +748,6 @@ app.MapDelete("/api/practicas/{id:int}", async (int id, TfgDbContext context) =>
 // =========================
 //     PRACTICAS REALIZADAS
 // =========================
-
-app.MapGet("/api/practicasrealizadas", async (TfgDbContext context) =>
-    Results.Ok(await context.PracticasRealizadas.AsNoTracking().ToListAsync())
-);
-
-app.MapGet("/api/practicasrealizadas/{id:int}", async (int id, TfgDbContext context) =>
-{
-    var item = await context.PracticasRealizadas.FindAsync(id);
-    return item is null ? Results.NotFound() : Results.Ok(item);
-});
-
-app.MapPost("/api/practicasrealizadas", async (PracticaRealizada pr, TfgDbContext context) =>
-{
-    context.PracticasRealizadas.Add(pr);
-    await context.SaveChangesAsync();
-    return Results.Created($"/api/practicasrealizadas/{pr.Id}", pr);
-});
-
-app.MapPut("/api/practicasrealizadas/{id:int}", async (int id, PracticaRealizada pr, TfgDbContext context) =>
-{
-    var existing = await context.PracticasRealizadas.FindAsync(id);
-    if (existing is null) return Results.NotFound();
-
-    if (pr.Puntuacion is < 1 or > 10)
-        return Results.BadRequest("Puntuación debe estar entre 1 y 10");
-
-    existing.Estado = pr.Estado;
-    existing.FechaInicio = pr.FechaInicio;
-    existing.FechaFin = pr.FechaFin;
-    existing.Ciudad = string.IsNullOrWhiteSpace(pr.Ciudad) ? null : pr.Ciudad.Trim();
-    existing.Puntuacion = pr.Puntuacion;
-    existing.Valoracion = pr.Valoracion;
-
-    // no toques existing.AlumnoId / existing.PracticaId / existing.FechaCreacion normalmente
-
-    await context.SaveChangesAsync();
-    return Results.NoContent();
-});
-
-app.MapDelete("/api/practicasrealizadas/{id:int}", async (int id, TfgDbContext context) =>
-{
-    var item = await context.PracticasRealizadas.FindAsync(id);
-    if (item is null) return Results.NotFound();
-
-    context.PracticasRealizadas.Remove(item);
-    await context.SaveChangesAsync();
-    return Results.NoContent();
-});
-
 
 // =========================
 //           IMÁGENES
@@ -828,7 +787,7 @@ app.MapPost("/api/storage/sas/profile/{tipo}/{id:int}", (string tipo, int id, IC
         blobUrl = blob.Uri.ToString(),              
         uploadUrl = blob.GenerateSasUri(sas).ToString() 
     });
-});
+}).SoloElPropio();
 
 // SAS SUBIDA: galería establishments (privado)
 app.MapPost("/api/storage/sas/establishments/{tipo}/{id:int}", (string tipo, int id, IConfiguration config) =>
@@ -865,7 +824,7 @@ app.MapPost("/api/storage/sas/establishments/{tipo}/{id:int}", (string tipo, int
         blobUrl = blob.Uri.ToString(),
         uploadUrl = blob.GenerateSasUri(sas).ToString()
     });
-});
+}).SoloElPropio();
 
 // Guardar en BD la URL base (sin SAS) de la foto de perfil del alumno
 app.MapPut("/api/alumnos/{id:int}/foto", async (int id, SetFotoRequest body, TfgDbContext context) =>
@@ -877,7 +836,7 @@ app.MapPut("/api/alumnos/{id:int}/foto", async (int id, SetFotoRequest body, Tfg
     await context.SaveChangesAsync();
 
     return Results.Ok(new { alumno.Id, alumno.FotoPerfilUrl });
-});
+}).SoloElPropio("alumno");
 
 // SAS LECTURA: ver perfil (privado)
 app.MapGet("/api/storage/sas/read/profile/{tipo}/{id:int}", async (string tipo, int id, IConfiguration config) =>
@@ -928,7 +887,7 @@ app.MapPut("/api/autonomos/{id:int}/foto", async (int id, SetFotoRequest body, T
     await context.SaveChangesAsync();
 
     return Results.Ok(new { autonomo.Id, autonomo.FotoPerfilUrl });
-});
+}).SoloElPropio("autonomo");
 
 // Guardar en BD la URL base (sin SAS) de la foto de perfil de la empresa
 app.MapPut("/api/empresas/{id:int}/foto", async (int id, SetFotoRequest body, TfgDbContext context) =>
@@ -940,10 +899,10 @@ app.MapPut("/api/empresas/{id:int}/foto", async (int id, SetFotoRequest body, Tf
     await context.SaveChangesAsync();
 
     return Results.Ok(new { empresa.Id, empresa.FotoPerfilUrl });
-});
+}).SoloElPropio("empresa");
 
 //Fotos Establecimiento
-app.MapPost("/api/fotos-establecimiento", async (FotoEstablecimiento foto, TfgDbContext context) =>
+app.MapPost("/api/fotos-establecimiento", async (FotoEstablecimiento foto, ClaimsPrincipal user, TfgDbContext context) =>
 {
     if (string.IsNullOrWhiteSpace(foto.Url))
         return Results.BadRequest("La URL es obligatoria");
@@ -951,6 +910,12 @@ app.MapPost("/api/fotos-establecimiento", async (FotoEstablecimiento foto, TfgDb
     if ((foto.EmpresaId is null && foto.AutonomoId is null) ||
         (foto.EmpresaId is not null && foto.AutonomoId is not null))
         return Results.BadRequest("Debe tener EmpresaId o AutonomoId, pero no ambos");
+
+    var rolUsuario = Permisos.Rol(user);
+    var idUsuario = Permisos.IdUsuario(user);
+    if (!((rolUsuario == "empresa" && foto.EmpresaId == idUsuario) ||
+          (rolUsuario == "autonomo" && foto.AutonomoId == idUsuario)))
+        return Results.Forbid();
 
     foto.Id = 0;
     foto.Url = foto.Url.Trim();
@@ -1081,7 +1046,7 @@ app.MapPost("/api/storage/sas/video/{tipo}/{id:int}", async (string tipo, int id
         blobUrl = blob.Uri.ToString(),
         uploadUrl = blob.GenerateSasUri(sas).ToString()
     });
-});
+}).SoloElPropio();
 
 // Confirmar subida: valida tamaño y formato, guarda la URL y borra el vídeo anterior
 app.MapPut("/api/videos/{tipo}/{id:int}", async (string tipo, int id, SetVideoRequest body, IConfiguration config, TfgDbContext context) =>
@@ -1145,7 +1110,7 @@ app.MapPut("/api/videos/{tipo}/{id:int}", async (string tipo, int id, SetVideoRe
     }
 
     return Results.Ok(new { videoUrl = blob.Uri.ToString(), tamañoBytes = props.ContentLength });
-});
+}).SoloElPropio();
 
 // SAS LECTURA: ver vídeo de presentación (privado)
 app.MapGet("/api/storage/sas/read/video/{tipo}/{id:int}", async (string tipo, int id, IConfiguration config, TfgDbContext context) =>
@@ -1229,25 +1194,29 @@ app.MapDelete("/api/videos/{tipo}/{id:int}", async (string tipo, int id, IConfig
     }
 
     return Results.NoContent();
-});
+}).SoloElPropio();
 
 //RESERVAS
 
-app.MapPost("/api/practicas/{id:int}/reservar", async (int id, ReservarRequest body, TfgDbContext context) =>
+app.MapPost("/api/practicas/{id:int}/reservar", async (int id, ReservarRequest body, ClaimsPrincipal user, TfgDbContext context) =>
 {
+    // Solo alumnos, y siempre a su nombre (se ignora el AlumnoId que mande la app)
+    if (Permisos.Rol(user) != "alumno") return Results.Forbid();
+    var alumnoId = Permisos.IdUsuario(user)!.Value;
+
     var practica = await context.Practicas.FindAsync(id);
     if (practica is null) return Results.NotFound("Práctica no encontrada");
     if (!practica.Activa) return Results.Conflict("Esta práctica ya no está disponible");
 
     // Evitar duplicados (mismo alumno misma práctica)
     var yaExiste = await context.PracticasRealizadas.AnyAsync(pr =>
-        pr.AlumnoId == body.AlumnoId && pr.PracticaId == id);
+        pr.AlumnoId == alumnoId && pr.PracticaId == id);
 
     if (yaExiste) return Results.Conflict("Ya has solicitado esta práctica");
 
     var prNueva = new PracticaRealizada
     {
-        AlumnoId = body.AlumnoId,
+        AlumnoId = alumnoId,
         PracticaId = id,
         Estado = "SOLICITADA",
         Ciudad = practica.Ciudad,
@@ -1260,8 +1229,17 @@ app.MapPost("/api/practicas/{id:int}/reservar", async (int id, ReservarRequest b
     return Results.Ok(new { prNueva.Id, prNueva.Estado });
 });
 
-app.MapGet("/api/ofertas/solicitudes", async (int? empresaId, int? autonomoId, int? alumnoId, TfgDbContext context) =>
+app.MapGet("/api/ofertas/solicitudes", async (int? empresaId, int? autonomoId, int? alumnoId, ClaimsPrincipal user, TfgDbContext context) =>
 {
+    // Cada usuario solo ve sus solicitudes, pida lo que pida
+    var rolUsuario = Permisos.Rol(user);
+    var idUsuario = Permisos.IdUsuario(user);
+
+    if (rolUsuario == "alumno") { alumnoId = idUsuario; empresaId = null; autonomoId = null; }
+    else if (rolUsuario == "empresa") { empresaId = idUsuario; autonomoId = null; alumnoId = null; }
+    else if (rolUsuario == "autonomo") { autonomoId = idUsuario; empresaId = null; alumnoId = null; }
+    else return Results.Forbid();
+
     if (empresaId is null && autonomoId is null && alumnoId is null)
         return Results.BadRequest("Falta empresaId o autonomoId o alumnoId");
 
@@ -1302,7 +1280,7 @@ app.MapGet("/api/ofertas/solicitudes", async (int? empresaId, int? autonomoId, i
     return Results.Ok(res);
 });
 
-app.MapPut("/api/solicitudes/{id:int}/estado", async (int id, CambiarEstadoRequest body, TfgDbContext context) =>
+app.MapPut("/api/solicitudes/{id:int}/estado", async (int id, CambiarEstadoRequest body, ClaimsPrincipal user, TfgDbContext context) =>
 {
     var pr = await context.PracticasRealizadas.FindAsync(id);
     if (pr is null) return Results.NotFound("Solicitud no encontrada");
@@ -1315,6 +1293,13 @@ app.MapPut("/api/solicitudes/{id:int}/estado", async (int id, CambiarEstadoReque
 
     var practica = await context.Practicas.FindAsync(pr.PracticaId);
     if (practica is null) return Results.NotFound("Práctica no encontrada");
+
+    // El ofertante gestiona la solicitud; el alumno que la hizo solo puede cancelarla
+    var esOfertante = Permisos.EsOfertanteDe(user, practica);
+    var esAlumnoDeLaSolicitud = Permisos.Rol(user) == "alumno" && pr.AlumnoId == Permisos.IdUsuario(user);
+
+    if (!esOfertante && !(esAlumnoDeLaSolicitud && estado == "CANCELADA"))
+        return Results.Forbid();
 
     if (estado == "ACEPTADA")
     {
@@ -1480,3 +1465,53 @@ public record SetFotoRequest(string FotoUrl);
 public record SetVideoRequest(string BlobName);
 public record LoginRequest(string Role, string Email, string Password);
 
+// =========================
+//   PERMISOS (AUTORIZACIÓN)
+// =========================
+
+public static class Permisos
+{
+    public static int? IdUsuario(ClaimsPrincipal user) =>
+        int.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : null;
+
+    public static string Rol(ClaimsPrincipal user) =>
+        (user.FindFirstValue(ClaimTypes.Role) ?? "").ToLowerInvariant();
+
+    public static bool EsUsuario(ClaimsPrincipal user, string rol, int id) =>
+        Rol(user) == rol && IdUsuario(user) == id;
+
+    // "alumnos" -> "alumno", "empresas" -> "empresa", "autonomos" -> "autonomo"
+    public static string RolDeTipo(string tipo) =>
+        (tipo ?? "").Trim().ToLowerInvariant() switch
+        {
+            "alumnos" => "alumno",
+            "empresas" => "empresa",
+            "autonomos" => "autonomo",
+            var t => t
+        };
+
+    // ¿El usuario del token es la empresa o el autónomo que publicó la práctica?
+    public static bool EsOfertanteDe(ClaimsPrincipal user, Practica practica)
+    {
+        var rol = Rol(user);
+        var id = IdUsuario(user);
+        return (rol == "empresa" && practica.EmpresaId == id)
+            || (rol == "autonomo" && practica.AutonomoId == id);
+    }
+
+    // Filtro: el {id} de la ruta tiene que ser el del usuario del token.
+    // El rol se indica, o se saca del {tipo} de la ruta (alumnos, empresas, autonomos).
+    public static RouteHandlerBuilder SoloElPropio(this RouteHandlerBuilder endpoint, string? rol = null) =>
+        endpoint.AddEndpointFilter(async (contexto, siguiente) =>
+        {
+            var http = contexto.HttpContext;
+            var ruta = http.Request.RouteValues;
+
+            var rolRequerido = rol ?? RolDeTipo(ruta["tipo"]?.ToString() ?? "");
+
+            if (!int.TryParse(ruta["id"]?.ToString(), out var id) || !EsUsuario(http.User, rolRequerido, id))
+                return Results.Forbid();
+
+            return await siguiente(contexto);
+        });
+}
