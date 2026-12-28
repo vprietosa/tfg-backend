@@ -5,6 +5,12 @@ using TfgApi.Data;
 using TfgApi.Models;
 using TfgApi.Dtos;
 using TfgApi.Services;
+using System.Security.Claims;
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -27,14 +33,75 @@ builder.Services.AddHttpClient<OpenAiService>();
 builder.Services.AddScoped<ConvenioService>();
 builder.Services.AddScoped<ChatService>();
 
+
+// =========================
+//    AUTENTICACIÓN (JWT)
+// =========================
+
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrWhiteSpace(jwtKey) || jwtKey.Length < 32)
+    throw new InvalidOperationException("Falta la clave Jwt:Key en la configuración (mínimo 32 caracteres).");
+
+var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "OficiosEnVivoApi";
+var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "OficiosEnVivoApp";
+var jwtHoras = int.TryParse(builder.Configuration["Jwt:ExpiraHoras"], out var h) ? h : 12;
+var claveJwt = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+
+builder.Services
+    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddJwtBearer(options =>
+    {
+        options.TokenValidationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = jwtIssuer,
+            ValidateAudience = true,
+            ValidAudience = jwtAudience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = claveJwt,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1)
+        };
+    });
+
+// Por defecto, todos los endpoints exigen un token válido (salvo los marcados con AllowAnonymous)
+builder.Services.AddAuthorization(options =>
+{
+    options.FallbackPolicy = new AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser()
+        .Build();
+});
+
+// Crea el token que se devuelve al iniciar sesión
+string CrearToken(int userId, string rol, string email)
+{
+    var descriptor = new SecurityTokenDescriptor
+    {
+        Subject = new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+            new Claim(ClaimTypes.Role, rol),
+            new Claim(ClaimTypes.Email, email)
+        }),
+        Issuer = jwtIssuer,
+        Audience = jwtAudience,
+        Expires = DateTime.UtcNow.AddHours(jwtHoras),
+        SigningCredentials = new SigningCredentials(claveJwt, SecurityAlgorithms.HmacSha256)
+    };
+
+    return new JsonWebTokenHandler().CreateToken(descriptor);
+}
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();
+    app.MapOpenApi().AllowAnonymous();
 };
 
 app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
 
 // =========================
 //           AUTH
@@ -55,7 +122,9 @@ app.MapPost("/api/auth/login", async (LoginRequest req, TfgDbContext context) =>
         if (user is null) return Results.Unauthorized();
 
         var ok = BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
-        return ok ? Results.Ok(new { ok = true, userId = user.Id }) : Results.Unauthorized();
+        return ok
+            ? Results.Ok(new { ok = true, userId = user.Id, token = CrearToken(user.Id, "alumno", user.Email) })
+            : Results.Unauthorized();
     }
 
     if (role == "autonomo")
@@ -64,7 +133,9 @@ app.MapPost("/api/auth/login", async (LoginRequest req, TfgDbContext context) =>
         if (user is null) return Results.Unauthorized();
 
         var ok = BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
-        return ok ? Results.Ok(new { ok = true, userId = user.Id }) : Results.Unauthorized();
+        return ok
+            ? Results.Ok(new { ok = true, userId = user.Id, token = CrearToken(user.Id, "autonomo", user.Email) })
+            : Results.Unauthorized();
     }
 
     if (role == "empresa")
@@ -73,18 +144,18 @@ app.MapPost("/api/auth/login", async (LoginRequest req, TfgDbContext context) =>
         if (user is null) return Results.Unauthorized();
 
         var ok = BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
-        return ok ? Results.Ok(new { ok = true, userId = user.Id }) : Results.Unauthorized();
+        return ok
+            ? Results.Ok(new { ok = true, userId = user.Id, token = CrearToken(user.Id, "empresa", user.Email) })
+            : Results.Unauthorized();
     }
 
     return Results.BadRequest("Role inválido");
-});
-
-
-
+})
+.AllowAnonymous();
 
 
 // =========================
-//   DTOs mínimos (solo foto)
+//   DTOs mínimos 
 // =========================
 
 // =========================
@@ -166,7 +237,7 @@ app.MapPost("/api/alumnos", async (AlumnoCreateRequest req, TfgDbContext context
         alumno.Email,
         alumno.FechaRegistro
     });
-});
+}).AllowAnonymous();
 
 
 
@@ -286,7 +357,7 @@ app.MapPost("/api/autonomos", async (AutonomoCreateRequest req, TfgDbContext con
         autonomo.FechaRegistro,
         autonomo.FotoPerfilUrl 
     });
-});
+}).AllowAnonymous();
 
 
 
@@ -396,7 +467,7 @@ app.MapPost("/api/empresas", async (EmpresaCreateRequest req, TfgDbContext conte
         empresa.Email,
         empresa.FechaRegistro
     });
-});
+}).AllowAnonymous();
 
 
 
