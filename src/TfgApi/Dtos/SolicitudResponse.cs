@@ -14,5 +14,7 @@ public record SolicitudResponse(
     int? EmpresaId,
     int? AutonomoId,
     string DescripcionPractica,
-    int NumeroDias
+    int NumeroDias,
+    int? OficioId,
+    string? OficioNombre
 );

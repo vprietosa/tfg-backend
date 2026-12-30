@@ -92,6 +92,16 @@ string CrearToken(int userId, string rol, string email)
     return new JsonWebTokenHandler().CreateToken(descriptor);
 }
 
+// CORS para la web de itinerarios (solo lectura)
+var origenesWeb = builder.Configuration.GetSection("Cors:WebItinerarios").Get<string[]>()
+    ?? new[] { "http://localhost:5200", "https://localhost:7200" };
+
+builder.Services.AddCors(options =>
+    options.AddPolicy("WebItinerarios", policy =>
+        policy.WithOrigins(origenesWeb)
+              .WithMethods("GET")
+              .AllowAnyHeader()));
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
@@ -100,6 +110,7 @@ if (app.Environment.IsDevelopment())
 };
 
 app.UseHttpsRedirection();
+app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -539,6 +550,115 @@ app.MapGet("/api/faq", async (string? rol, TfgDbContext context) =>
         .ToListAsync();
 
     return Results.Ok(faq);
+});
+
+// =========================
+//    ITINERARIOS FORMATIVOS (web pública, solo lectura)
+// =========================
+
+static int OrdenNivel(string nivel) => nivel switch
+{
+    "FP Básica" => 1,
+    "Grado Medio" => 2,
+    "Grado Superior" => 3,
+    "Curso de especialización" => 4,
+    "Certificado de profesionalidad" => 5,
+    "Artes Plásticas y Diseño" => 6,
+    _ => 9
+};
+
+var itinerarios = app.MapGroup("/api/itinerarios")
+    .AllowAnonymous()
+    .RequireCors("WebItinerarios");
+
+// Lista de oficios con cuántos estudios tiene cada uno
+itinerarios.MapGet("/oficios", async (TfgDbContext context) =>
+{
+    var oficios = await context.Oficios
+        .AsNoTracking()
+        .OrderBy(o => o.Nombre)
+        .Select(o => new
+        {
+            o.Id,
+            o.Nombre,
+            o.Descripcion,
+            NumEstudios = context.OficioEstudios.Count(oe => oe.OficioId == o.Id)
+        })
+        .ToListAsync();
+
+    return Results.Ok(oficios);
+});
+
+// Provincias con al menos un centro (para el desplegable de la web)
+itinerarios.MapGet("/provincias", async (TfgDbContext context) =>
+{
+    var provincias = await context.Centros
+        .AsNoTracking()
+        .Select(c => c.Provincia)
+        .Distinct()
+        .OrderBy(p => p)
+        .ToListAsync();
+
+    return Results.Ok(provincias);
+});
+
+// Detalle de un oficio: estudios ordenados por nivel y centros que los imparten (filtrable por provincia)
+itinerarios.MapGet("/oficios/{id:int}", async (int id, string? provincia, TfgDbContext context) =>
+{
+    var oficio = await context.Oficios
+        .AsNoTracking()
+        .Where(o => o.Id == id)
+        .Select(o => new { o.Id, o.Nombre, o.Descripcion })
+        .FirstOrDefaultAsync();
+
+    if (oficio is null)
+        return Results.NotFound("Oficio no encontrado.");
+
+    var provinciaFiltro = string.IsNullOrWhiteSpace(provincia) ? null : provincia.Trim();
+
+    var estudios = await (
+        from oe in context.OficioEstudios
+        join e in context.Estudios on oe.EstudioId equals e.Id
+        where oe.OficioId == id
+        select e)
+        .AsNoTracking()
+        .ToListAsync();
+
+    var centros = await (
+        from oe in context.OficioEstudios
+        join ce in context.CentroEstudios on oe.EstudioId equals ce.EstudioId
+        join c in context.Centros on ce.CentroId equals c.Id
+        where oe.OficioId == id && (provinciaFiltro == null || c.Provincia == provinciaFiltro)
+        select new { ce.EstudioId, c.Id, c.Nombre, c.Titularidad, c.Provincia, c.Localidad, c.Web })
+        .ToListAsync();
+
+    var resultado = estudios
+        .OrderBy(e => OrdenNivel(e.Nivel))
+        .ThenBy(e => e.Nombre)
+        .Select(e => new
+        {
+            e.Id,
+            e.Nombre,
+            e.Nivel,
+            e.FamiliaProfesional,
+            e.DuracionHoras,
+            e.UrlInfo,
+            Centros = centros
+                .Where(c => c.EstudioId == e.Id)
+                .OrderBy(c => c.Provincia).ThenBy(c => c.Localidad).ThenBy(c => c.Nombre)
+                .Select(c => new { c.Id, c.Nombre, c.Titularidad, c.Provincia, c.Localidad, c.Web })
+                .ToList()
+        })
+        .ToList();
+
+    return Results.Ok(new
+    {
+        oficio.Id,
+        oficio.Nombre,
+        oficio.Descripcion,
+        Provincia = provinciaFiltro,
+        Estudios = resultado
+    });
 });
 
 
@@ -1273,7 +1393,9 @@ app.MapGet("/api/ofertas/solicitudes", async (int? empresaId, int? autonomoId, i
             x.p.EmpresaId,
             x.p.AutonomoId,
             x.p.DescripcionPractica,
-            x.p.NumeroDias
+            x.p.NumeroDias,
+            x.p.OficioId,
+            context.Oficios.Where(o => o.Id == x.p.OficioId).Select(o => o.Nombre).FirstOrDefault()
         ))
         .ToListAsync();
 
